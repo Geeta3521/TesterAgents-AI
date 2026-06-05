@@ -1,2 +1,4 @@
 # add venv for git ignore
 venv
+__pycache__/
+*.pyc

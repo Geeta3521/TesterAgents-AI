@@ -3,6 +3,9 @@ import time
 import os
 import sys
 import pandas as pd
+from git import Repo
+import tempfile
+import shutil
 
 # Make sure scanner package is importable
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -14,7 +17,7 @@ from scanner.agents.orchestrator import run_scan
 # Page Config
 # ─────────────────────────────────────────────────────────────────────────────
 st.set_page_config(
-    page_title="CodeScan — MERN Code Analyzer",
+    page_title="TesterAgents - AI Code Review System",
     page_icon="🔍",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -237,7 +240,7 @@ with st.sidebar:
 # ─────────────────────────────────────────────────────────────────────────────
 # Main App
 # ─────────────────────────────────────────────────────────────────────────────
-st.markdown("# 🔍 CodeScan — MERN Static Analyzer")
+st.markdown("# 🤖 TesterAgents - AI Code Review System")
 st.markdown("<div style='color:#64748b; margin-bottom:24px'>Upload your MERN project as a ZIP file <b>or</b> enter a local folder path. All agents will scan your code live.</div>", unsafe_allow_html=True)
 
 # Session state
@@ -254,7 +257,7 @@ if not st.session_state.scan_done:
 
     # ── Option A: ZIP upload ───────────────────────────────────────────────────
     uploaded = st.file_uploader(
-        "Drop your MERN project ZIP here",
+        "Drop your project ZIP here",
         type=["zip"],
         help="Zip your entire project folder (node_modules will be skipped automatically)"
     )
@@ -277,8 +280,17 @@ if not st.session_state.scan_done:
             placeholder="e.g. C:\\Users\\you\\my-mern-project  or  /home/user/project",
             label_visibility="collapsed"
         )
+        github_url = st.text_input(
+            "GitHub Repository URL",
+            placeholder="https://github.com/user/repository"
+            )
     with col_scan_btn:
         folder_scan_btn = st.button("🚀 Scan Folder", use_container_width=True, disabled=not bool(folder_path and folder_path.strip()))
+        github_scan_btn = st.button(
+            "🌐 Scan GitHub Repo",
+            use_container_width=True,
+            disabled=not bool(github_url and github_url.strip())
+            )
 
     # ── Determine what was submitted ───────────────────────────────────────────
     use_zip    = uploaded is not None
@@ -391,6 +403,28 @@ if not st.session_state.scan_done:
             st.error(f"❌ Failed to extract ZIP: {e}")
             st.stop()
         run_scan_ui(extract_dir, uploaded.name, tmp_dir_to_cleanup=tmp_dir)
+    
+    # ── Trigger: GitHub scan ───────────────────────────────────────────────────
+    if github_scan_btn:
+        try:
+            temp_dir = tempfile.mkdtemp()
+            Repo.clone_from(
+                github_url,
+                temp_dir
+            )
+        
+            st.success("✅ Repository cloned successfully!")
+
+            project_label = github_url.split("/")[-1]
+
+            run_scan_ui(
+                temp_dir,
+                project_label,
+                tmp_dir_to_cleanup=temp_dir
+            )
+
+        except Exception as e:
+            st.error(f"❌ Failed to clone repository: {e}")
 
     # ── Trigger: Folder scan ───────────────────────────────────────────────────
     if use_folder:
@@ -418,7 +452,15 @@ else:
             st.rerun()
 
     # Stats row
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3, c4, c5 = st.columns(5)
+    health_score = 100
+
+    health_score -= stats.get("critical", 0) * 10
+    health_score -= stats.get("warning", 0) * 3
+    health_score -= stats.get("info", 0) * 1
+
+    health_score = max(0, health_score)
+    
     with c1:
         st.markdown(f"""<div class="metric-card">
             <p>Total Issues</p><h3 style="color:#60a5fa">{stats.get('total',0)}</h3>
@@ -433,7 +475,14 @@ else:
         </div>""", unsafe_allow_html=True)
     with c4:
         st.markdown(f"""<div class="metric-card">
-            <p>🟢 Info</p><h3 style="color:#34d399">{stats.get('info',0)}</h3>
+            <p>🟢 Info</p>
+            <h3 style="color:#34d399">{stats.get('info',0)}</h3>
+        </div>""", unsafe_allow_html=True)
+        
+    with c5:
+        st.markdown(f"""<div class="metric-card">
+                    <p>💚 Health Score</p>
+                    <h3 style="color:#22c55e">{health_score}/100</h3>
         </div>""", unsafe_allow_html=True)
 
     st.markdown("<br>", unsafe_allow_html=True)
@@ -511,4 +560,18 @@ else:
                 file_counts[issue["file"]] = file_counts.get(issue["file"], 0) + 1
             top_files = sorted(file_counts.items(), key=lambda x: -x[1])[:10]
             df_files = pd.DataFrame(top_files, columns=["File", "Issues"])
+            
             st.dataframe(df_files, use_container_width=True, hide_index=True)
+
+            report_df = pd.DataFrame(issues)
+
+            csv = report_df.to_csv(index=False)
+
+            st.download_button(
+                label="📥 Download Scan Report",
+                data=csv,
+                file_name="testeragents_report.csv",
+                mime="text/csv"
+ )
+            
+            
